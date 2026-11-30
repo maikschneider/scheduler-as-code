@@ -31,7 +31,7 @@ class TaskSynchronizer
     {
         $result = new SynchronizationResult();
         $managed = $this->managedTaskRepository->findManaged();
-        $adoptions = $this->findAdoptions(array_diff_key($definitions, $managed));
+        $candidates = array_diff_key($definitions, $managed) === [] ? [] : $this->findAdoptionCandidates();
 
         foreach ($definitions as $identifier => $definition) {
             $existing = $managed[$identifier] ?? null;
@@ -43,9 +43,10 @@ class TaskSynchronizer
                 }
                 continue;
             }
+            $adopted = $existing === null ? $this->findAdoptable($definition, $candidates) : null;
             try {
                 $group = $this->managedTaskRepository->findOrCreateGroup((string)($definition->configuration['group'] ?? ''));
-                $uid = $this->taskStorage->write($definition, $existing['uid'] ?? $adoptions[$identifier] ?? null, $group);
+                $uid = $this->taskStorage->write($definition, $existing['uid'] ?? $adopted, $group);
             } catch (UnknownTaskTypeException|InvalidTaskDefinitionException $e) {
                 $result->failed[$identifier] = $e->getMessage();
                 continue;
@@ -54,7 +55,8 @@ class TaskSynchronizer
             $this->managedTaskRepository->markManaged($uid, $identifier, $hash, $definition->sourceFile, $record !== [] ? $this->taskSnapshot->getHash($record) : '');
             if ($existing !== null) {
                 $result->updated[] = $identifier;
-            } elseif (isset($adoptions[$identifier])) {
+            } elseif ($adopted !== null) {
+                unset($candidates[$adopted]);
                 $result->adopted[] = $identifier;
             } else {
                 $result->created[] = $identifier;
@@ -78,16 +80,32 @@ class TaskSynchronizer
      * file overwrites them.
      *
      * If several tasks match, the one whose export equals the file wins, otherwise the lowest
-     * uid. A task is adopted by one file at most.
+     * uid. A task is adopted by one file at most: once written, the caller removes it from the
+     * candidates, so a file that fails to import leaves it to the next one.
      *
-     * @param array<string, TaskDefinition> $definitions files without a linked task
-     * @return array<string, int> uid of the adopted task by identifier
+     * @param array<int, array{content: string, typeAndParameters: string}> $candidates
+     * @return int|null uid of the task to adopt
      */
-    private function findAdoptions(array $definitions): array
+    private function findAdoptable(TaskDefinition $definition, array $candidates): ?int
     {
-        if ($definitions === []) {
-            return [];
+        $typeAndParameters = $this->hashTypeAndParameters($definition->configuration);
+        $adoptable = null;
+        foreach ($candidates as $uid => $candidate) {
+            if ($candidate['content'] === $definition->getHash()) {
+                return $uid;
+            }
+            if ($adoptable === null && $candidate['typeAndParameters'] === $typeAndParameters) {
+                $adoptable = $uid;
+            }
         }
+        return $adoptable;
+    }
+
+    /**
+     * @return array<int, array{content: string, typeAndParameters: string}> keyed by uid, ascending
+     */
+    private function findAdoptionCandidates(): array
+    {
         $candidates = [];
         foreach ($this->managedTaskRepository->findUnlinkedTasks() as $row) {
             try {
@@ -100,24 +118,7 @@ class TaskSynchronizer
                 'typeAndParameters' => $this->hashTypeAndParameters($configuration),
             ];
         }
-
-        $adoptions = [];
-        foreach (['content', 'typeAndParameters'] as $match) {
-            foreach ($definitions as $identifier => $definition) {
-                if (isset($adoptions[$identifier])) {
-                    continue;
-                }
-                $wanted = $match === 'content' ? $definition->getHash() : $this->hashTypeAndParameters($definition->configuration);
-                foreach ($candidates as $uid => $candidate) {
-                    if ($candidate[$match] === $wanted) {
-                        $adoptions[$identifier] = $uid;
-                        unset($candidates[$uid]);
-                        break;
-                    }
-                }
-            }
-        }
-        return $adoptions;
+        return $candidates;
     }
 
     /**

@@ -437,6 +437,20 @@ final class TaskSynchronizationTest extends FunctionalTestCase
     }
 
     #[Test]
+    public function fileThatFailsToImportLeavesTheTaskToTheNextFile(): void
+    {
+        [$uid] = $this->createUnlinkedTasks($this->minimalTask());
+        $this->writeTask('a-broken', "type: 'cleanup:deletedrecords'\nexecution:\n  frequency: 60\n  start: 'next full moon'\n");
+        $this->writeTask('b-cleanup', $this->minimalTask());
+
+        $result = $this->synchronize();
+
+        self::assertArrayHasKey('a-broken', $result->failed);
+        self::assertSame(['b-cleanup'], $result->adopted);
+        self::assertSame($uid, (int)$this->findRow('b-cleanup')['uid']);
+    }
+
+    #[Test]
     public function deletedUnlinkedTaskIsNotAdopted(): void
     {
         [$uid] = $this->createUnlinkedTasks($this->minimalTask());
