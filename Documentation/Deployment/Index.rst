@@ -32,7 +32,9 @@ Most deployments already do everything that is needed:
 
 Deployer, Surf or plain shell scripts need no extra task. Do not run
 :bash:`scheduler:export` on a server: task files belong in version control, and
-an export there would only change the release directory.
+an export there would only change the release directory. On an instance that
+already has tasks, the first import adopts them, see
+:ref:`installation-migration`.
 
 ..  _deployment-logging:
 
@@ -45,7 +47,8 @@ The import never shows errors to visitors. It writes to the TYPO3 log, component
 *   errors for task files that cannot be imported,
 *   warnings when the import has to be retried, typically because the database
     schema is not up to date yet,
-*   information about created, updated and disabled tasks. TYPO3 does not write
-    information messages to the log by default; lower the log level to see them.
+*   information about created, adopted, updated and disabled tasks. TYPO3 does
+    not write information messages to the log by default; lower the log level to
+    see them.
 
 See :ref:`t3coreapi:logging` for how to configure log writers.

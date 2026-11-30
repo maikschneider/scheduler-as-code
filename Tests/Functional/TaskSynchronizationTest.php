@@ -9,6 +9,7 @@ use MaikSchneider\SchedulerAsCode\Service\TaskExporter;
 use MaikSchneider\SchedulerAsCode\Service\TaskStateResolver;
 use MaikSchneider\SchedulerAsCode\Service\TaskSynchronizer;
 use PHPUnit\Framework\Attributes\Test;
+use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Information\Typo3Version;
 use TYPO3\CMS\Scheduler\Domain\Repository\SchedulerTaskRepository;
@@ -348,6 +349,151 @@ final class TaskSynchronizationTest extends FunctionalTestCase
         self::assertSame((int)$row['uid'], (int)$this->findRow('cleanup-deletedrecords')['uid']);
     }
 
+    #[Test]
+    public function unlinkedTaskWithTheSameContentIsAdopted(): void
+    {
+        [$uid] = $this->createUnlinkedTasks($this->minimalTask('nightly'));
+        $this->getConnectionPool()->getConnectionForTable('tx_scheduler_task')
+            ->update('tx_scheduler_task', ['lastexecution_time' => 1700000000], ['uid' => $uid]);
+        $this->writeTask('cleanup', $this->minimalTask('nightly'));
+
+        $result = $this->synchronize();
+
+        self::assertSame(['cleanup'], $result->adopted);
+        self::assertSame([], $result->created);
+        self::assertSame(1, $this->countTasks());
+        $row = $this->findRow('cleanup');
+        self::assertSame($uid, (int)$row['uid']);
+        self::assertSame(1700000000, (int)$row['lastexecution_time']);
+        self::assertFalse($this->get(TaskStateResolver::class)->getStates()[$uid]['stale']);
+        self::assertFalse($this->synchronize()->hasChanges());
+    }
+
+    #[Test]
+    public function unlinkedTaskWithOtherExecutionIsAdoptedAndTakesItFromTheFile(): void
+    {
+        [$uid] = $this->createUnlinkedTasks("type: 'cleanup:deletedrecords'\ngroup: 'Old'\nexecution:\n  frequency: 60\n");
+        $this->writeTask('cleanup', $this->minimalTask('nightly'));
+
+        $result = $this->synchronize();
+
+        self::assertSame(['cleanup'], $result->adopted);
+        $row = $this->findRow('cleanup');
+        self::assertSame($uid, (int)$row['uid']);
+        self::assertSame('nightly', $row['description']);
+        self::assertSame(0, (int)$row['task_group']);
+        $task = $this->get(SchedulerTaskRepository::class)->findByUid($uid);
+        self::assertInstanceOf(ExecuteSchedulableCommandTask::class, $task);
+        $execution = $task->getExecution();
+        self::assertInstanceOf(Execution::class, $execution);
+        self::assertSame('0 3 * * *', $execution->getCronCmd());
+    }
+
+    #[Test]
+    public function unlinkedTaskWithOtherParametersIsLeftAlone(): void
+    {
+        [$uid] = $this->createUnlinkedTasks("type: 'cleanup:deletedrecords'\nexecution:\n  frequency: 60\nparameters:\n  options:\n    min-age: 30\n");
+        $before = $this->findRowByUid($uid);
+        $this->writeTask('cleanup', "type: 'cleanup:deletedrecords'\nexecution:\n  frequency: 60\nparameters:\n  options:\n    min-age: 90\n");
+
+        $result = $this->synchronize();
+
+        self::assertSame(['cleanup'], $result->created);
+        self::assertSame([], $result->adopted);
+        self::assertSame(2, $this->countTasks());
+        self::assertSame($before, $this->findRowByUid($uid));
+    }
+
+    #[Test]
+    public function unlinkedTaskWithTheSameContentWinsOverALowerUid(): void
+    {
+        [, $identical] = $this->createUnlinkedTasks(
+            "type: 'cleanup:deletedrecords'\nexecution:\n  frequency: 60\n",
+            $this->minimalTask('nightly'),
+        );
+        $this->writeTask('cleanup', $this->minimalTask('nightly'));
+
+        self::assertSame(['cleanup'], $this->synchronize()->adopted);
+        self::assertSame($identical, (int)$this->findRow('cleanup')['uid']);
+    }
+
+    #[Test]
+    public function eachUnlinkedTaskIsAdoptedOnlyOnceInUidOrder(): void
+    {
+        [$first, $second] = $this->createUnlinkedTasks(
+            "type: 'cleanup:deletedrecords'\nexecution:\n  frequency: 60\n",
+            "type: 'cleanup:deletedrecords'\nexecution:\n  frequency: 120\n",
+        );
+        $this->writeTask('a-cleanup', $this->minimalTask());
+        $this->writeTask('b-cleanup', $this->minimalTask());
+        $this->writeTask('c-cleanup', $this->minimalTask());
+
+        $result = $this->synchronize();
+
+        self::assertSame(['a-cleanup', 'b-cleanup'], $result->adopted);
+        self::assertSame(['c-cleanup'], $result->created);
+        self::assertSame($first, (int)$this->findRow('a-cleanup')['uid']);
+        self::assertSame($second, (int)$this->findRow('b-cleanup')['uid']);
+    }
+
+    #[Test]
+    public function deletedUnlinkedTaskIsNotAdopted(): void
+    {
+        [$uid] = $this->createUnlinkedTasks($this->minimalTask());
+        $this->getConnectionPool()->getConnectionForTable('tx_scheduler_task')
+            ->update('tx_scheduler_task', ['deleted' => 1], ['uid' => $uid]);
+        $this->writeTask('cleanup', $this->minimalTask());
+
+        $result = $this->synchronize();
+
+        self::assertSame(['cleanup'], $result->created);
+        self::assertNotSame($uid, (int)$this->findRow('cleanup')['uid']);
+        self::assertSame(1, (int)$this->findRowByUid($uid)['deleted']);
+    }
+
+    #[Test]
+    public function taskLinkedToAnotherFileIsNotAdopted(): void
+    {
+        $this->writeTask('first', $this->minimalTask());
+        $this->synchronize();
+        $this->writeTask('second', $this->minimalTask());
+
+        $result = $this->synchronize();
+
+        self::assertSame(['second'], $result->created);
+        self::assertNotSame((int)$this->findRow('first')['uid'], (int)$this->findRow('second')['uid']);
+    }
+
+    /**
+     * Tasks as they exist on an instance that never linked them to files.
+     *
+     * @return list<int> uids in the given order
+     */
+    private function createUnlinkedTasks(string ...$yamls): array
+    {
+        $yamls = array_values($yamls);
+        foreach ($yamls as $i => $yaml) {
+            $this->writeTask('unlinked-' . $i, $yaml);
+        }
+        $this->synchronize();
+        $uids = [];
+        foreach (array_keys($yamls) as $i) {
+            $uids[] = $uid = (int)$this->findRow('unlinked-' . $i)['uid'];
+            unlink($this->directory . '/unlinked-' . $i . '.yaml');
+            $this->getConnectionPool()->getConnectionForTable('tx_scheduler_task')->update(
+                'tx_scheduler_task',
+                ['tx_schedulerascode_identifier' => '', 'tx_schedulerascode_hash' => '', 'tx_schedulerascode_source' => '', 'tx_schedulerascode_record_hash' => '', 'tx_schedulerascode_imported' => 0],
+                ['uid' => $uid]
+            );
+        }
+        return $uids;
+    }
+
+    private function countTasks(): int
+    {
+        return $this->getConnectionPool()->getConnectionForTable('tx_scheduler_task')->count('uid', 'tx_scheduler_task', ['deleted' => 0]);
+    }
+
     private function synchronize(): \MaikSchneider\SchedulerAsCode\Service\SynchronizationResult
     {
         return $this->get(TaskSynchronizer::class)->synchronize($this->get(TaskDefinitionProvider::class)->getDefinitions());
@@ -382,8 +528,11 @@ final class TaskSynchronizationTest extends FunctionalTestCase
      */
     private function findRowByUid(int $uid): array
     {
-        $row = $this->getConnectionPool()->getConnectionForTable('tx_scheduler_task')
-            ->select(['*'], 'tx_scheduler_task', ['uid' => $uid])->fetchAssociative();
+        $queryBuilder = $this->getConnectionPool()->getQueryBuilderForTable('tx_scheduler_task');
+        $queryBuilder->getRestrictions()->removeAll();
+        $row = $queryBuilder->select('*')->from('tx_scheduler_task')
+            ->where($queryBuilder->expr()->eq('uid', $queryBuilder->createNamedParameter($uid, Connection::PARAM_INT)))
+            ->executeQuery()->fetchAssociative();
         self::assertIsArray($row);
         return $row;
     }

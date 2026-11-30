@@ -12,7 +12,8 @@ use MaikSchneider\SchedulerAsCode\Persistence\UnknownTaskTypeException;
 
 /**
  * Brings tx_scheduler_task in line with the task files. Files are the source of truth: a new
- * file creates a task, a changed file overwrites it, a removed file disables it.
+ * file creates a task, or adopts a matching task that has no file yet, a changed file
+ * overwrites it, a removed file disables it.
  */
 class TaskSynchronizer
 {
@@ -30,6 +31,7 @@ class TaskSynchronizer
     {
         $result = new SynchronizationResult();
         $managed = $this->managedTaskRepository->findManaged();
+        $adoptions = $this->findAdoptions(array_diff_key($definitions, $managed));
 
         foreach ($definitions as $identifier => $definition) {
             $existing = $managed[$identifier] ?? null;
@@ -43,17 +45,19 @@ class TaskSynchronizer
             }
             try {
                 $group = $this->managedTaskRepository->findOrCreateGroup((string)($definition->configuration['group'] ?? ''));
-                $uid = $this->taskStorage->write($definition, $existing['uid'] ?? null, $group);
+                $uid = $this->taskStorage->write($definition, $existing['uid'] ?? $adoptions[$identifier] ?? null, $group);
             } catch (UnknownTaskTypeException|InvalidTaskDefinitionException $e) {
                 $result->failed[$identifier] = $e->getMessage();
                 continue;
             }
             $record = $this->managedTaskRepository->findTasks([$uid])[0] ?? [];
             $this->managedTaskRepository->markManaged($uid, $identifier, $hash, $definition->sourceFile, $record !== [] ? $this->taskSnapshot->getHash($record) : '');
-            if ($existing === null) {
-                $result->created[] = $identifier;
-            } else {
+            if ($existing !== null) {
                 $result->updated[] = $identifier;
+            } elseif (isset($adoptions[$identifier])) {
+                $result->adopted[] = $identifier;
+            } else {
+                $result->created[] = $identifier;
             }
         }
 
@@ -64,5 +68,64 @@ class TaskSynchronizer
             }
         }
         return $result;
+    }
+
+    /**
+     * Tasks that existed before their file, e.g. on a live instance that introduces this
+     * extension, are not linked to a file yet. Instead of creating a second task, a new file
+     * adopts an unlinked, not deleted task with the same type and parameters, compared in the
+     * form an export of the task would write. Description, group and execution may differ; the
+     * file overwrites them.
+     *
+     * If several tasks match, the one whose export equals the file wins, otherwise the lowest
+     * uid. A task is adopted by one file at most.
+     *
+     * @param array<string, TaskDefinition> $definitions files without a linked task
+     * @return array<string, int> uid of the adopted task by identifier
+     */
+    private function findAdoptions(array $definitions): array
+    {
+        if ($definitions === []) {
+            return [];
+        }
+        $candidates = [];
+        foreach ($this->managedTaskRepository->findUnlinkedTasks() as $row) {
+            try {
+                $configuration = $this->taskSnapshot->getConfiguration($row);
+            } catch (UnknownTaskTypeException) {
+                continue;
+            }
+            $candidates[(int)$row['uid']] = [
+                'content' => (new TaskDefinition('', $configuration, ''))->getHash(),
+                'typeAndParameters' => $this->hashTypeAndParameters($configuration),
+            ];
+        }
+
+        $adoptions = [];
+        foreach (['content', 'typeAndParameters'] as $match) {
+            foreach ($definitions as $identifier => $definition) {
+                if (isset($adoptions[$identifier])) {
+                    continue;
+                }
+                $wanted = $match === 'content' ? $definition->getHash() : $this->hashTypeAndParameters($definition->configuration);
+                foreach ($candidates as $uid => $candidate) {
+                    if ($candidate[$match] === $wanted) {
+                        $adoptions[$identifier] = $uid;
+                        unset($candidates[$uid]);
+                        break;
+                    }
+                }
+            }
+        }
+        return $adoptions;
+    }
+
+    /**
+     * @param array<string, mixed> $configuration
+     */
+    private function hashTypeAndParameters(array $configuration): string
+    {
+        $relevant = ['type' => $configuration['type'] ?? '', 'parameters' => $configuration['parameters'] ?? []];
+        return (new TaskDefinition('', $relevant, ''))->getHash();
     }
 }
