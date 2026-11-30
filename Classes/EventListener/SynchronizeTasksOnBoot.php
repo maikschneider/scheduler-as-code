@@ -80,6 +80,7 @@ final readonly class SynchronizeTasksOnBoot
         if ($result->hasChanges()) {
             $this->logger->info('Scheduler task files imported.', [
                 'created' => $result->created,
+                'adopted' => $result->adopted,
                 'updated' => $result->updated,
                 'disabled' => $result->disabled,
             ]);

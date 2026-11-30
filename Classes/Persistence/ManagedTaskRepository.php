@@ -93,6 +93,26 @@ class ManagedTaskRepository
     }
 
     /**
+     * @return list<array<string, mixed>> complete rows of all tasks without a file that are not deleted
+     */
+    public function findUnlinkedTasks(): array
+    {
+        $queryBuilder = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
+        $queryBuilder->getRestrictions()->removeAll();
+        /** @var list<array<string, mixed>> */
+        return $queryBuilder
+            ->select('*')
+            ->from(self::TABLE)
+            ->where(
+                $queryBuilder->expr()->eq('tx_schedulerascode_identifier', $queryBuilder->createNamedParameter('')),
+                $queryBuilder->expr()->eq('deleted', 0)
+            )
+            ->orderBy('uid')
+            ->executeQuery()
+            ->fetchAllAssociative();
+    }
+
+    /**
      * @param string $hash hash of the task file
      * @param string $sourceFile absolute path of the task file; stored relative to the project
      * @param string $recordHash hash of the record right after writing it, see TaskSnapshot

@@ -39,6 +39,7 @@ step.
 
 **[Automatic import](https://docs.typo3.org/p/maikschneider/scheduler-as-code/main/en-us/Deployment/Index.html)**: Runs when TYPO3 boots after the task files changed or the caches were flushed
 * New files create tasks, changed files update them, removed files disable them
+* A new file adopts an existing task with the same type and parameters instead of duplicating it
 * A task deleted in the backend comes back while its file exists
 * Last execution, running executions and failures are never touched
 

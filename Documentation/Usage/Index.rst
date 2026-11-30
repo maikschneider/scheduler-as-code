@@ -54,7 +54,8 @@ every change, see :ref:`deployment` for when exactly it runs.
     *   - Change
         - Effect on the task
     *   - New file
-        - A task is created.
+        - A task is created, or an existing task without a file is adopted, see
+          :ref:`installation-migration`.
     *   - Changed file
         - The task is updated. Its run history is kept.
     *   - Removed file

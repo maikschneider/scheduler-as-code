@@ -33,8 +33,10 @@ final class ExportCommandTest extends FunctionalTestCase
     #[Test]
     public function everyUnlinkedTaskIsExportedAndLinked(): void
     {
-        $first = $this->createUnlinkedTask('first', $this->commandTask('first'));
-        $second = $this->createUnlinkedTask('second', $this->commandTask('second'));
+        ['first' => $first, 'second' => $second] = $this->createUnlinkedTasks([
+            'first' => $this->commandTask('first'),
+            'second' => $this->commandTask('second'),
+        ]);
 
         $tester = $this->execute([]);
 
@@ -174,12 +176,28 @@ final class ExportCommandTest extends FunctionalTestCase
      */
     private function createUnlinkedTask(string $identifier, string $yaml): int
     {
-        $this->writeTask($identifier, $yaml);
+        return $this->createUnlinkedTasks([$identifier => $yaml])[$identifier];
+    }
+
+    /**
+     * Imported together, so that a later task does not adopt an earlier one.
+     *
+     * @param array<string, string> $yamlByIdentifier
+     * @return array<string, int> uid by identifier
+     */
+    private function createUnlinkedTasks(array $yamlByIdentifier): array
+    {
+        foreach ($yamlByIdentifier as $identifier => $yaml) {
+            $this->writeTask($identifier, $yaml);
+        }
         $this->synchronize();
-        $uid = $this->findUid($identifier);
-        $this->updateRow($uid, ['tx_schedulerascode_identifier' => '', 'tx_schedulerascode_hash' => '', 'tx_schedulerascode_record_hash' => '']);
-        unlink($this->directory . '/' . $identifier . '.yaml');
-        return $uid;
+        $uids = [];
+        foreach (array_keys($yamlByIdentifier) as $identifier) {
+            $uids[$identifier] = $this->findUid($identifier);
+            $this->updateRow($uids[$identifier], ['tx_schedulerascode_identifier' => '', 'tx_schedulerascode_hash' => '', 'tx_schedulerascode_record_hash' => '']);
+            unlink($this->directory . '/' . $identifier . '.yaml');
+        }
+        return $uids;
     }
 
     private function commandTask(string $description = ''): string

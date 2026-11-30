@@ -82,7 +82,7 @@ final class SynchronizeTasksOnBootTest extends UnitTestCase
         ($this->subject)(new BootCompletedEvent(false));
 
         self::assertSame('fingerprint-1', $this->cacheEntries['fingerprint']);
-        self::assertSame([['info', 'Scheduler task files imported.', ['created' => ['cleanup'], 'updated' => [], 'disabled' => []]]], $this->logs);
+        self::assertSame([['info', 'Scheduler task files imported.', ['created' => ['cleanup'], 'adopted' => [], 'updated' => [], 'disabled' => []]]], $this->logs);
     }
 
     #[Test]

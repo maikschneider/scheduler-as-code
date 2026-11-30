@@ -33,6 +33,7 @@ final class SynchronizationResultTest extends UnitTestCase
     {
         return [
             'created' => ['created'],
+            'adopted' => ['adopted'],
             'updated' => ['updated'],
             'disabled' => ['disabled'],
         ];
