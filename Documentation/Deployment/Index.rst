@@ -33,8 +33,8 @@ Most deployments already do everything that is needed:
 Deployer, Surf or plain shell scripts need no extra task. Do not run
 :bash:`scheduler:export` on a server: task files belong in version control, and
 an export there would only change the release directory. On an instance that
-already has tasks, the first import adopts them, see
-:ref:`installation-migration`.
+already has tasks, the first import adopts the tasks that match a task file,
+see :ref:`installation-migration`.
 
 ..  _deployment-logging:
 
