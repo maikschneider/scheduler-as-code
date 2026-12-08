@@ -8,6 +8,8 @@ final class SynchronizationResult
 {
     /** @var list<string> */
     public array $created = [];
+    /** @var list<string> linked to an existing task that had no file yet */
+    public array $adopted = [];
     /** @var list<string> */
     public array $updated = [];
     /** @var list<string> */
@@ -17,6 +19,6 @@ final class SynchronizationResult
 
     public function hasChanges(): bool
     {
-        return $this->created !== [] || $this->updated !== [] || $this->disabled !== [];
+        return $this->created !== [] || $this->adopted !== [] || $this->updated !== [] || $this->disabled !== [];
     }
 }
