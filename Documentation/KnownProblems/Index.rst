@@ -36,4 +36,3 @@ Limitations
 *   Parameters of task classes differ between TYPO3 13 and 14, see
     :ref:`task-parameters-classes`. A file written for one version may need
     adjusting after an upgrade. Console command tasks are not affected.
-*   The extension is in alpha state. The file format may still change.

@@ -79,6 +79,13 @@ Badges in the Scheduler module
 The task list in :guilabel:`System > Scheduler` marks tasks that are linked to a
 file. Hover a badge to see the file.
 
+..  figure:: /Images/SchedulerModuleBadges.png
+    :alt: Scheduler module with tasks marked Managed in file, File removed and Out of sync
+    :class: with-border with-shadow
+    :zoom: lightbox
+
+    Tasks from :file:`config/scheduler/` next to a task created in the backend
+
 :guilabel:`Managed in file`
     The task is imported from a task file.
 

@@ -16,8 +16,8 @@
                interlink-shortcode="maikschneider/scheduler-as-code"
     />
     <project title="Scheduler as Code"
-             release="0.1.0"
-             version="0.1"
+             release="1.0.0"
+             version="1.0"
              copyright="since 2026 by Maik Schneider &amp; Contributors"
     />
     <inventory id="t3coreapi"
